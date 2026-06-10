@@ -144,10 +144,35 @@ def _sanitize_loaded_credentials() -> None:
 
 
 def _load_dotenv_with_fallback(path: Path, *, override: bool) -> None:
-    try:
-        load_dotenv(dotenv_path=path, override=override, encoding="utf-8")
-    except UnicodeDecodeError:
-        load_dotenv(dotenv_path=path, override=override, encoding="latin-1")
+    """Load a dotenv file, tolerating concurrent os.environ churn.
+
+    Gateway hot-reload and embedded worker paths can mutate process env while
+    python-dotenv resolves interpolations by iterating ``os.environ``.  If a key
+    disappears mid-iteration, ``os._Environ`` can raise KeyError.  Retry, then
+    fall back to non-interpolating parsing so startup/turn handling survives.
+    """
+    last_key_error: KeyError | None = None
+    for _attempt in range(3):
+        try:
+            load_dotenv(dotenv_path=path, override=override, encoding="utf-8")
+            break
+        except UnicodeDecodeError:
+            load_dotenv(dotenv_path=path, override=override, encoding="latin-1")
+            break
+        except KeyError as exc:
+            last_key_error = exc
+            continue
+    else:
+        from dotenv import dotenv_values
+
+        values = dotenv_values(dotenv_path=path, encoding="utf-8", interpolate=False)
+        for key, value in values.items():
+            if not key or value is None:
+                continue
+            if override or key not in os.environ:
+                os.environ[key] = value
+        if last_key_error is not None:
+            pass
     # Strip non-ASCII characters from credential env vars that were just
     # loaded.  API keys must be pure ASCII since they're sent as HTTP
     # header values (httpx encodes headers as ASCII).  Non-ASCII chars

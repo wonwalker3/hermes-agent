@@ -103,3 +103,23 @@ def test_main_import_applies_user_env_over_shell_values(tmp_path, monkeypatch):
 
     assert os.getenv("OPENAI_BASE_URL") == "https://new.example/v1"
     assert os.getenv("HERMES_INFERENCE_PROVIDER") == "custom"
+
+
+def test_dotenv_keyerror_falls_back_without_blocking_turn(tmp_path, monkeypatch):
+    from hermes_cli import env_loader
+
+    home = tmp_path / "hermes"
+    home.mkdir()
+    env_file = home / ".env"
+    env_file.write_text("OPENAI_API_KEY=sk-fallback\n", encoding="utf-8")
+
+    def raise_keyerror(*args, **kwargs):
+        raise KeyError("HERMES_KANBAN_BOARD")
+
+    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
+    monkeypatch.setattr(env_loader, "load_dotenv", raise_keyerror)
+
+    loaded = env_loader.load_hermes_dotenv(hermes_home=home)
+
+    assert loaded == [env_file]
+    assert os.getenv("OPENAI_API_KEY") == "sk-fallback"
